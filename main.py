@@ -171,11 +171,17 @@ class Img:
         put = self.add if additive else self.blend
         for dy in range(-r, r + 1):
             dxo = math.isqrt(max(0, r * r - dy * dy))
-            dxi = math.isqrt(max(0, inner * inner - dy * dy)) if abs(dy) <= inner else 0
-            for x in range(cx - dxo, cx - dxi):
-                put(x, cy + dy, c, alpha)
-            for x in range(cx + dxi + 1, cx + dxo + 1):
-                put(x, cy + dy, c, alpha)
+            if abs(dy) > inner or inner == 0:
+                # Row outside the inner disc: the ring band is solid
+                # across, including the centre column (the poles).
+                for x in range(cx - dxo, cx + dxo + 1):
+                    put(x, cy + dy, c, alpha)
+            else:
+                dxi = math.isqrt(max(0, inner * inner - dy * dy))
+                for x in range(cx - dxo, cx - dxi):
+                    put(x, cy + dy, c, alpha)
+                for x in range(cx + dxi + 1, cx + dxo + 1):
+                    put(x, cy + dy, c, alpha)
 
     def poly(self, pts, c, alpha=1.0, additive=False):
         """Scanline polygon fill. pts: list of (x, y)."""
@@ -403,16 +409,26 @@ def aurora(img, rng, colour, x0, x1, top, bottom, waves=3, alpha=0.16):
 
 # ---------------------------------------------------------------- traveller
 
-def traveller(img, x, y, s, cloak, cloak_dark, rim, glow, staff=True):
+def traveller(img, x, y, s, cloak, cloak_dark, rim, glow, staff=True,
+              hand=None, tip=None, lean=0.0, boot=None):
     """The hooded traveller: cloak, hood, dark face with two glowing
     eyes, staff with a lit orb.  (x, y) = feet, s = height in pixels.
     Same silhouette in every still, so the judge recognises the
-    character returning."""
+    character returning.  hand/tip override the grip point and the orb
+    centre (absolute pixels) so the pose can change per still; lean
+    shifts the upper body sideways (fraction of s); boot is the tip
+    of one shoe poking out from under the hem."""
     s = float(s)
-    # Ground shadow.
-    img.circle(x, y + 2, int(s * 0.20), (0, 0, 0), alpha=0.35)
-    # Cloak with a wavy hem.
-    cloak_pts = [(x - 0.14 * s, y - 0.78 * s), (x + 0.14 * s, y - 0.78 * s),
+    top = lean * s
+    # Ground shadow: a flat ellipse lying on the ground, not a ball.
+    sh_rx = int(0.20 * s)
+    sh_ry = max(2, int(0.035 * s))
+    for dy in range(-sh_ry, sh_ry + 1):
+        dx = int(sh_rx * math.sqrt(max(0.0, 1.0 - (dy / sh_ry) ** 2)))
+        img.hspan(x - dx, x + dx, y + 2 + dy, (0, 0, 0), alpha=0.35)
+    # Cloak with a wavy hem (top edge leans with the body).
+    cloak_pts = [(x - 0.14 * s + top, y - 0.78 * s),
+                 (x + 0.14 * s + top, y - 0.78 * s),
                  (x + 0.25 * s, y - 0.10 * s), (x + 0.30 * s, y),
                  (x + 0.10 * s, y - 0.02 * s), (x - 0.08 * s, y),
                  (x - 0.30 * s, y), (x - 0.25 * s, y - 0.10 * s)]
@@ -423,29 +439,62 @@ def traveller(img, x, y, s, cloak, cloak_dark, rim, glow, staff=True):
     img.line(x + 0.05 * s, y - 0.72 * s, x + 0.13 * s, y - 0.05 * s,
              cloak_dark, amt=0.7)
     # Rim light on the lit side of the cloak.
-    img.line(x + 0.14 * s, y - 0.78 * s, x + 0.25 * s, y - 0.10 * s,
+    img.line(x + 0.14 * s + top, y - 0.78 * s, x + 0.25 * s, y - 0.10 * s,
              rim, amt=0.85, additive=True)
     img.line(x + 0.25 * s, y - 0.10 * s, x + 0.30 * s, y,
              rim, amt=0.7, additive=True)
+    # One shoe stepping out from under the hem.
+    if boot is not None:
+        bx, by = boot
+        img.poly([(x + 0.02 * s, y - 0.05 * s), (bx, by - 0.012 * s),
+                  (bx + 0.02 * s, by), (x + 0.05 * s, y)],
+                 (16, 10, 26))
+        img.line(x + 0.02 * s, y - 0.05 * s, bx, by - 0.012 * s,
+                 rim, amt=0.5, additive=True)
     # Hood.
-    img.circle(x, y - 0.86 * s, int(0.155 * s), cloak)
-    img.circle(x + 0.02 * s, y - 0.87 * s, int(0.10 * s), (6, 5, 14))
+    img.circle(x + top, y - 0.86 * s, int(0.155 * s), cloak)
+    img.circle(x + 0.02 * s + top, y - 0.87 * s, int(0.10 * s), (6, 5, 14))
     # Hood rim.
-    img.ellipse_outline(x, y - 0.86 * s, int(0.155 * s), int(0.15 * s),
-                        rim, steps=40, amt=0.6)
+    img.ellipse_outline(x + top, y - 0.86 * s, int(0.155 * s),
+                        int(0.15 * s), rim, steps=40, amt=0.6)
     # Two glowing eyes in the dark face.
     ex = int(0.038 * s)
     ey = int(y - 0.875 * s)
-    img.circle(x - ex, ey, 2, glow, alpha=0.95, additive=True)
-    img.circle(x + ex, ey, 2, glow, alpha=0.95, additive=True)
+    img.circle(x - ex + top, ey, 2, glow, alpha=0.95, additive=True)
+    img.circle(x + ex + top, ey, 2, glow, alpha=0.95, additive=True)
     if staff:
-        hx, hy = x + 0.22 * s, y - 0.52 * s
-        tx, ty = x + 0.31 * s, y - 0.99 * s
-        img.line(hx, hy, tx, ty, (52, 38, 26), amt=1.0)
+        if hand is None:
+            hx, hy = x + 0.22 * s, y - 0.52 * s
+        else:
+            hx, hy = hand
+        if tip is None:
+            tx, ty = x + 0.31 * s, y - 0.99 * s
+        else:
+            tx, ty = tip
+        # Sleeve from the right shoulder to the gripping hand, so the
+        # staff no longer floats free of the body.
+        shx, shy = x + 0.09 * s + top, y - 0.70 * s
+        dx, dy = hx - shx, hy - shy
+        ln = math.hypot(dx, dy) or 1.0
+        nx, ny = -dy / ln * 0.045 * s, dx / ln * 0.045 * s
+        img.poly([(shx + nx, shy + ny), (shx - nx, shy - ny),
+                  (hx - nx, hy - ny), (hx + nx, hy + ny)], cloak)
+        img.line(shx + nx, shy + ny, hx + nx, hy + ny,
+                 rim, amt=0.5, additive=True)
+        # Staff: starts just below the hand so it reads as held, and
+        # ends in the lit orb.
+        ux, uy = tx - hx, ty - hy
+        ul = math.hypot(ux, uy) or 1.0
+        img.line(hx - ux / ul * 0.06 * s, hy - uy / ul * 0.06 * s,
+                 tx, ty, (52, 38, 26), amt=1.0)
         img.circle(tx, ty, int(0.13 * s), glow, alpha=0.12, additive=True)
         img.circle(tx, ty, int(0.055 * s), glow, alpha=0.9, additive=True)
         img.circle(tx, ty, max(2, int(0.025 * s)), (255, 255, 255),
                    alpha=0.95, additive=True)
+        # A small bright point at the gripping hand.
+        img.circle(hx, hy, max(2, int(0.022 * s)), glow, alpha=0.95,
+                   additive=True)
+        img.circle(hx, hy, 1, (255, 255, 255), alpha=0.9, additive=True)
 
 
 def frame(img, c=(8, 8, 18)):
@@ -476,7 +525,7 @@ def still_1(rng):
                (128, 330, 150, 110, (220, 90, 120), 0.35)], rng)
     paint_stars(c, rng, 210)
     sigil(c, 60, 120, 46, (120, 220, 255), spokes=8)
-    planet(c, 196, 118, 42, (196, 150, 210), (120, 90, 140),
+    planet(c, 180, 118, 42, (196, 150, 210), (120, 90, 140),
            (240, 220, 255))
     ground_ridge(c, rng, 430, 14, (10, 6, 22), edge=(150, 90, 140))
     traveller(c, 128, 452, 205, (24, 16, 48), (12, 8, 26),
@@ -529,8 +578,11 @@ def still_3(rng):
         y = int(250 + rr * math.sin(a) * 0.8)
         c.add(x, y, (255, 210, 110), 0.8)
     ground_ridge(c, rng, 452, 10, (12, 6, 20), edge=(255, 190, 100))
+    # Staff raised: the orb ends just under the gold sigil's centre,
+    # so orb and sigil core read as one light instead of two dots.
     traveller(c, 92, 470, 245, (26, 16, 50), (12, 8, 26),
-              (255, 205, 130), (255, 210, 120))
+              (255, 205, 130), (255, 210, 120),
+              hand=(150, 296), tip=(170, 258))
     frame(c)
     return c
 
@@ -562,8 +614,15 @@ def still_4(rng):
     chrome_poly(c, [(208, 300), (228, 322), (200, 328)], (230, 245, 255),
                 (150, 150, 190), (50, 48, 80))
     ground_ridge(c, rng, 448, 12, (12, 6, 24), edge=(255, 140, 180))
+    # Leaning toward the portal, one shoe stepping out under the hem.
     traveller(c, 82, 462, 112, (24, 14, 48), (12, 8, 26),
-              (255, 170, 210), (255, 210, 140))
+              (255, 170, 210), (255, 210, 140), lean=0.08,
+              boot=(106, 462))
+    # A streak of light from the traveller's feet up to the portal.
+    c.poly([(86, 458), (98, 452), (122, 314), (112, 318)],
+           (255, 170, 200), alpha=0.14, additive=True)
+    c.line(92, 452, 118, 314, (255, 220, 230), amt=0.6, additive=True)
+    c.line(96, 456, 122, 318, (255, 180, 210), amt=0.4, additive=True)
     frame(c)
     return c
 
@@ -589,16 +648,27 @@ def still_5(rng):
         c.circle(wx, 172, 3, (255, 220, 140), alpha=0.95, additive=True)
     # Soft glow under the temple.
     c.circle(128, 205, 40, (140, 210, 255), alpha=0.10, additive=True)
-    # Bridge of light: a soft glowing band, not dots.
-    c.poly([(120, 200), (136, 200), (136, 446), (120, 446)],
-           (140, 220, 255), alpha=0.12, additive=True)
-    for bx in (126, 128, 130):
-        c.line(bx, 205, bx, 445, (220, 245, 255), amt=0.55,
-               additive=True)
     sigil(c, 208, 90, 30, (120, 220, 255), spokes=8)
     ground_ridge(c, rng, 448, 12, (6, 10, 28), edge=(120, 200, 255))
+    # Path of light: wide in the near foreground, narrowing up to the
+    # silver temple, so the traveller walks through the portal.
+    c.poly([(112, 202), (144, 202), (170, 472), (86, 472)],
+           (140, 220, 255), alpha=0.12, additive=True)
+    c.line(112, 202, 86, 472, (200, 235, 255), amt=0.5, additive=True)
+    c.line(144, 202, 170, 472, (200, 235, 255), amt=0.5, additive=True)
+    c.line(128, 205, 128, 470, (220, 245, 255), amt=0.55,
+           additive=True)
+    # The near rim of the portal ring, repeated across the foreground.
+    for rr, amt in ((130, 0.8), (140, 0.45)):
+        pts = []
+        for k in range(19):
+            a = math.radians(235 + 70 * k / 18)
+            pts.append((128 + rr * math.cos(a), 560 + rr * math.sin(a)))
+        for i in range(len(pts) - 1):
+            c.line(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1],
+                   (255, 150, 200), amt=amt, additive=True)
     traveller(c, 128, 458, 122, (18, 20, 54), (10, 12, 30),
-              (150, 225, 255), (140, 230, 255))
+              (150, 225, 255), (140, 230, 255), boot=(140, 458))
     frame(c)
     return c
 
@@ -632,6 +702,17 @@ def still_6(rng):
     ground_ridge(c, rng, 452, 10, (14, 7, 26), edge=(240, 170, 200))
     traveller(c, 78, 466, 128, (26, 16, 52), (12, 8, 28),
               (255, 190, 220), (255, 210, 140))
+    # A short bright arc joining the lower sigil to the staff orb.
+    arc = []
+    for k in range(9):
+        t = k / 8
+        bx = (1 - t) ** 2 * 128 + 2 * (1 - t) * t * 130 + t * t * 118
+        by = (1 - t) ** 2 * 330 + 2 * (1 - t) * t * 344 + t * t * 339
+        arc.append((bx, by))
+    for i in range(len(arc) - 1):
+        c.line(arc[i][0], arc[i][1], arc[i + 1][0], arc[i + 1][1],
+               (255, 220, 140), amt=0.9, additive=True)
+    c.circle(124, 338, 6, (255, 220, 140), alpha=0.15, additive=True)
     frame(c)
     return c
 
@@ -651,17 +732,37 @@ def still_7(rng):
     sigil(c, 196, 130, 40, (140, 255, 190), spokes=12)
     sigil(c, 58, 220, 28, (200, 160, 255), spokes=8)
     ground_ridge(c, rng, 448, 12, (8, 10, 26), edge=(110, 255, 180))
+    # Staff raised high above the hood; the orb is the burst centre.
     traveller(c, 128, 460, 168, (22, 18, 52), (12, 10, 28),
-              (150, 255, 200), (180, 255, 200))
+              (150, 255, 200), (180, 255, 200),
+              hand=(172, 330), tip=(188, 252))
+    ox, oy = 188, 252
+    # A strong streak of light leaves the orb and curves up toward
+    # the middle of the top edge (it lands as the star in still 8).
+    streak = []
+    for k in range(25):
+        t = k / 24
+        bx = (1 - t) ** 2 * 188 + 2 * (1 - t) * t * 212 + t * t * 128
+        by = (1 - t) ** 2 * 252 + 2 * (1 - t) * t * 110 + t * t * 36
+        streak.append((bx, by))
+    for i in range(len(streak) - 1):
+        c.line(streak[i][0], streak[i][1], streak[i + 1][0],
+               streak[i + 1][1], (200, 255, 220), amt=0.9,
+               additive=True)
+    for (gx, gy) in (streak[6], streak[12], streak[18]):
+        c.circle(gx, gy, 8, (190, 255, 210), alpha=0.12, additive=True)
     # Burst of light above the raised orb.
-    ox, oy = int(128 + 0.31 * 168), int(460 - 0.99 * 168)
     c.circle(ox, oy, 60, (190, 255, 210), alpha=0.12, additive=True)
     c.circle(ox, oy, 30, (220, 255, 230), alpha=0.18, additive=True)
     for k in range(10):
         a = 2 * math.pi * k / 10 + 0.3
+        ex = ox + int(52 * math.cos(a))
+        ey = oy + int(52 * math.sin(a))
+        # Keep rays off the face: skip any ray ending near the hood.
+        if math.hypot(ex - 128, ey - 315) < 42:
+            continue
         c.line(ox + int(14 * math.cos(a)), oy + int(14 * math.sin(a)),
-               ox + int(52 * math.cos(a)), oy + int(52 * math.sin(a)),
-               (200, 255, 220), amt=0.7, additive=True)
+               ex, ey, (200, 255, 220), amt=0.7, additive=True)
     frame(c)
     return c
 
@@ -689,8 +790,23 @@ def still_8(rng):
     sigil(c, 52, 300, 26, (255, 200, 150), spokes=8)
     crystal(c, 216, 430, 22, 70, (255, 170, 140), (255, 160, 120))
     ground_ridge(c, rng, 446, 14, (16, 10, 30), edge=(255, 190, 150))
+    # Staff lowered: the spell is done. The streak from the orb
+    # curves up and ends in the great star.
     traveller(c, 118, 462, 122, (28, 18, 54), (14, 10, 30),
-              (255, 205, 160), (255, 230, 170))
+              (255, 205, 160), (255, 230, 170),
+              hand=(140, 412), tip=(148, 370))
+    streak = []
+    for k in range(29):
+        t = k / 28
+        bx = (1 - t) ** 2 * 148 + 2 * (1 - t) * t * 205 + t * t * 128
+        by = (1 - t) ** 2 * 370 + 2 * (1 - t) * t * 250 + t * t * 118
+        streak.append((bx, by))
+    for i in range(len(streak) - 1):
+        c.line(streak[i][0], streak[i][1], streak[i + 1][0],
+               streak[i + 1][1], (255, 240, 200), amt=0.85,
+               additive=True)
+    for (gx, gy) in (streak[7], streak[14], streak[21]):
+        c.circle(gx, gy, 7, (255, 230, 170), alpha=0.12, additive=True)
     frame(c)
     return c
 
@@ -719,7 +835,10 @@ def main():
         sheet = build_sheet()
         out_path = out_dir / "entry.png"
         write_png(out_path, W, H, sheet.px)
-        os.chmod(out_path, 0o644)
+        try:
+            os.chmod(out_path, 0o644)
+        except OSError:
+            pass  # fs that allows writing but blocks chmod: file is fine
         data = out_path.read_bytes()
         if len(data) > 1048576:
             print(f"error: entry.png is {len(data)} bytes, over the "
